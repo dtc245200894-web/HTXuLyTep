@@ -9,6 +9,7 @@
     <Project Path="src/FileProcessing.Application/FileProcessing.Application.csproj" />
     <Project Path="src/FileProcessing.Domain/FileProcessing.Domain.csproj" />
     <Project Path="src/FileProcessing.Infrastructure/FileProcessing.Infrastructure.csproj" />
+    <Project Path="src/FileProcessing.Web/FileProcessing.Web.csproj" />
     <Project Path="src/FileProcessing.Worker/FileProcessing.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">

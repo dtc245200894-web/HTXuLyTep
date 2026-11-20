@@ -36,6 +36,7 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 ## Cấu trúc solution
 
 - `src/FileProcessing.Api`: Web API, hiện có endpoint kiểm tra `/health`.
+- `src/FileProcessing.Web`: khung giao diện Blazor, chưa có chức năng nghiệp vụ.
 - `src/FileProcessing.Worker`: tiến trình nền, sẵn sàng để bổ sung consumer.
 - `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
 - `src/FileProcessing.Domain`: mô hình và quy tắc nghiệp vụ.
@@ -56,6 +57,12 @@ Sau khi API chạy, kiểm tra `GET /health`. Worker có thể chạy riêng b�
 
 ```powershell
 dotnet run --project src\FileProcessing.Worker
+```
+
+Khung giao diện Blazor có thể chạy riêng bằng:
+
+```powershell
+dotnet run --project src\FileProcessing.Web
 ```
 
 Các luồng tải tệp, tạo job, PostgreSQL và RabbitMQ chưa được triển khai.
