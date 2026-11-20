@@ -5,7 +5,7 @@ Worker xử lý ở chế độ nền. Người dùng có thể theo dõi trạn
 
 ## Công nghệ dự kiến
 
-- .NET / ASP.NET Core cho API và Worker.
+- .NET 11 / ASP.NET Core cho API và Worker.
 - PostgreSQL lưu thông tin tệp, job và kết quả.
 - RabbitMQ làm hàng đợi xử lý.
 - Docker Compose để chạy các dịch vụ phụ trợ trong môi trường phát triển.
@@ -33,7 +33,35 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 7. Kiểm thử luồng tích hợp, lỗi, retry và hoàn thiện validation.
 8. Hoàn thiện tài liệu, hướng dẫn chạy, demo và rà soát sản phẩm.
 
+## Cấu trúc solution
+
+- `src/FileProcessing.Api`: Web API, hiện có endpoint kiểm tra `/health`.
+- `src/FileProcessing.Worker`: tiến trình nền, sẵn sàng để bổ sung consumer.
+- `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
+- `src/FileProcessing.Domain`: mô hình và quy tắc nghiệp vụ.
+- `src/FileProcessing.Infrastructure`: tích hợp database, message broker và storage.
+- `tests/FileProcessing.UnitTests`: kiểm thử đơn vị.
+- `tests/FileProcessing.IntegrationTests`: kiểm thử tích hợp.
+- `infrastructure`: cấu hình dịch vụ phát triển sẽ được bổ sung sau.
+
+## Chạy khung chương trình
+
+```powershell
+dotnet restore
+dotnet build
+dotnet run --project src\FileProcessing.Api
+```
+
+Sau khi API chạy, kiểm tra `GET /health`. Worker có thể chạy riêng bằng:
+
+```powershell
+dotnet run --project src\FileProcessing.Worker
+```
+
+Các luồng tải tệp, tạo job, PostgreSQL và RabbitMQ chưa được triển khai.
+
 ## Tuần 1
 
-Đầu ra tuần này là tài liệu yêu cầu và thiết kế ban đầu tại
-[`docs/week-1-design.md`](docs/week-1-design.md). Chưa có mã nguồn ứng dụng.
+Đầu ra phân tích và thiết kế được ghi tại
+[`docs/week-1-design.md`](docs/week-1-design.md). Solution .NET ban đầu đã được
+tạo để làm nền cho các tuần triển khai tiếp theo.

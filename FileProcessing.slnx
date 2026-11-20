@@ -1,0 +1,18 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/FileProcessing.Api/FileProcessing.Api.csproj" />
+    <Project Path="src/FileProcessing.Application/FileProcessing.Application.csproj" />
+    <Project Path="src/FileProcessing.Domain/FileProcessing.Domain.csproj" />
+    <Project Path="src/FileProcessing.Infrastructure/FileProcessing.Infrastructure.csproj" />
+    <Project Path="src/FileProcessing.Worker/FileProcessing.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FileProcessing.IntegrationTests/FileProcessing.IntegrationTests.csproj" />
+    <Project Path="tests/FileProcessing.UnitTests/FileProcessing.UnitTests.csproj" />
+  </Folder>
+</Solution>
