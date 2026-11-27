@@ -6,9 +6,9 @@ Worker xử lý ở chế độ nền. Người dùng có thể theo dõi trạn
 ## Công nghệ dự kiến
 
 - .NET 11 / ASP.NET Core cho API và Worker.
-- PostgreSQL lưu thông tin tệp, job và kết quả.
+- SQLite lưu thông tin tệp, job và kết quả.
 - RabbitMQ làm hàng đợi xử lý.
-- Docker Compose để chạy các dịch vụ phụ trợ trong môi trường phát triển.
+- File storage local lưu tệp gốc và kết quả; không cần Docker.
 
 Đây là lựa chọn khởi đầu vì đề bài chưa quy định cơ sở dữ liệu hay cách triển
 khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
@@ -40,12 +40,24 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 - `src/FileProcessing.Worker`: tiến trình nền, sẵn sàng để bổ sung consumer.
 - `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
 - `src/FileProcessing.Domain`: mô hình và quy tắc nghiệp vụ.
-- `src/FileProcessing.Infrastructure`: tích hợp database, message broker và storage.
+- `src/FileProcessing.Infrastructure`: cấu hình SQLite, RabbitMQ và thư mục file storage.
 - `tests/FileProcessing.UnitTests`: kiểm thử đơn vị.
 - `tests/FileProcessing.IntegrationTests`: kiểm thử tích hợp.
 - `infrastructure`: cấu hình dịch vụ phát triển sẽ được bổ sung sau.
 
 ## Chạy khung chương trình
+
+Yêu cầu: cài .NET 11 SDK và cài/chạy RabbitMQ Server local trên cổng `5672`
+(RabbitMQ cần Erlang/OTP). Không cần cài SQLite server.
+Database SQLite và file storage được lưu trong thư mục `data/` ở gốc repository
+(cùng một vị trí cho API và Worker). Thư mục này đã được thêm vào `.gitignore`
+để database và tệp runtime không bị commit/push. Có thể đổi vị trí bằng biến môi
+trường `FileProcessing__DataDirectory` (đường dẫn tương đối tính từ thư mục
+project đang chạy, hoặc dùng đường dẫn tuyệt đối).
+
+RabbitMQ mặc định dùng tài khoản local `guest`/`guest`. Có thể cấu hình lại bằng
+các biến môi trường `RabbitMq__HostName`, `RabbitMq__Port`, `RabbitMq__UserName`,
+`RabbitMq__Password` và `RabbitMq__VirtualHost`; không lưu mật khẩu thật trong Git.
 
 ```powershell
 dotnet restore
@@ -53,7 +65,9 @@ dotnet build
 dotnet run --project src\FileProcessing.Api
 ```
 
-Sau khi API chạy, kiểm tra `GET /health`. Worker có thể chạy riêng bằng:
+Sau khi API chạy, `GET /health` kiểm tra API còn hoạt động và
+`GET /health/dependencies` kiểm tra SQLite, file storage và RabbitMQ.
+Worker kết nối SQLite và RabbitMQ khi khởi động, có thể chạy riêng bằng:
 
 ```powershell
 dotnet run --project src\FileProcessing.Worker
@@ -65,10 +79,10 @@ Khung giao diện Blazor có thể chạy riêng bằng:
 dotnet run --project src\FileProcessing.Web
 ```
 
-Các luồng tải tệp, tạo job, PostgreSQL và RabbitMQ chưa được triển khai.
+Các luồng tải tệp, tạo job và tiêu thụ message vẫn chưa được triển khai.
 
 ## Tuần 1
 
 Đầu ra phân tích và thiết kế được ghi tại
-[`docs/week-1-design.md`](docs/week-1-design.md). Solution .NET ban đầu đã được
-tạo để làm nền cho các tuần triển khai tiếp theo.
+[`docs/week-1-design.md`](docs/week-1-design.md). Nền tảng local SQLite,
+RabbitMQ và file storage được cấu hình trong tuần 2.

@@ -21,17 +21,17 @@ các quyết định kiến trúc để làm cơ sở triển khai trong những
 ```text
 Client -- upload --> File API -- lưu tệp gốc --> File Storage
                          |
-                         +-- lưu metadata --> PostgreSQL
+                         +-- lưu metadata --> SQLite
 
-Client -- tạo job --> File API -- lưu Pending --> PostgreSQL
+Client -- tạo job --> File API -- lưu Pending --> SQLite
                          |
                          +-- message(jobId) --> RabbitMQ --> Worker
                                                         |       |
                                                         |       +-- đọc tệp gốc
                                                         |       +-- xử lý và lưu kết quả
-                                                        +-- cập nhật trạng thái --> PostgreSQL
+                                                        +-- cập nhật trạng thái --> SQLite
 
-Client -- tra cứu/tải kết quả --> File API --> PostgreSQL / File Storage
+Client -- tra cứu/tải kết quả --> File API --> SQLite / File Storage
 ```
 
 Message chỉ chứa định danh và thông tin cần để tìm job; không đưa nội dung tệp
@@ -98,9 +98,10 @@ tuần 7. Worker cần xử lý message lặp an toàn để hạn chế tạo k
 ## 7. Quyết định và giả định ban đầu
 
 - Công nghệ API/Worker: .NET / ASP.NET Core (theo lựa chọn hiện tại).
-- Cơ sở dữ liệu đề xuất: PostgreSQL; hàng đợi bắt buộc theo đề bài: RabbitMQ.
-- Storage ban đầu có thể là thư mục cục bộ được cấu hình riêng, sau đó cân nhắc
-  object storage nếu yêu cầu triển khai cần nhiều máy.
+- Cơ sở dữ liệu ban đầu đề xuất PostgreSQL; tuần 2 chốt SQLite để chạy local
+  không cần cài database server. Hàng đợi bắt buộc theo đề bài là RabbitMQ.
+- Storage ban đầu là thư mục `data/files` cục bộ trong repository (được Git
+  bỏ qua); có thể cân nhắc object storage nếu yêu cầu triển khai cần nhiều máy.
 - Thao tác đầu tiên: tạo thumbnail; cần chọn thư viện xử lý ảnh phù hợp và xác
   nhận định dạng hỗ trợ trước khi triển khai.
 - Cần giới hạn dung lượng, kiểm tra đầu vào và không tin đường dẫn/tên tệp do

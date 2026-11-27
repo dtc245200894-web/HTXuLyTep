@@ -6,6 +6,9 @@
 # dotenv files
 .env
 
+# Local database and uploaded/result files
+/data/
+
 # User-specific files
 *.rsuser
 *.suo

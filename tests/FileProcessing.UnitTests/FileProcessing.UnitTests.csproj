@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\FileProcessing.Application\FileProcessing.Application.csproj" />
     <ProjectReference Include="..\..\src\FileProcessing.Domain\FileProcessing.Domain.csproj" />
+    <ProjectReference Include="..\..\src\FileProcessing.Infrastructure\FileProcessing.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>
