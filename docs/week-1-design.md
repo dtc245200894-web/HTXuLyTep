@@ -42,7 +42,7 @@ vào RabbitMQ. API phản hồi sau khi ghi nhận yêu cầu, không chờ Work
 | Phương thức | Endpoint | Mục đích |
 |---|---|---|
 | `POST` | `/files` | Tải tệp lên; nhận `multipart/form-data`, trả `fileId` |
-| `POST` | `/jobs` | Tạo job từ `fileId`, `operation` và `options`; trả `jobId` |
+| `POST` | `/jobs` | Tạo job từ `fileId`, `operation` và `options`; trả `202 Accepted` cùng `jobId` |
 | `GET` | `/jobs/{id}` | Xem trạng thái và thông tin kết quả của một job |
 | `GET` | `/jobs` | Liệt kê job, dự kiến có phân trang |
 | `GET` | `/files/{id}/result` | Tải kết quả; chỉ khả dụng khi job hoàn tất |
@@ -60,7 +60,10 @@ vào RabbitMQ. API phản hồi sau khi ghi nhận yêu cầu, không chờ Work
 }
 ```
 
-Các tên trường và mã lỗi cụ thể sẽ được chốt khi triển khai API ở tuần 3-6.
+Tuần 4 hỗ trợ operation `thumbnail`; nếu không truyền options, kích thước mặc
+định là 320x320. Message RabbitMQ chỉ chứa `jobId`, còn trạng thái ban đầu được
+lưu là `Pending`. API trả `503` và lưu job ở trạng thái `Failed` nếu message
+không thể được publish. Các endpoint tra cứu/tải kết quả sẽ được triển khai sau.
 
 ## 5. Mô hình dữ liệu ban đầu
 
@@ -92,8 +95,8 @@ Pending -> Processing -> Completed
 ```
 
 Ở phiên bản đầu, `Completed` và `Failed` là trạng thái kết thúc. Job lỗi không
-được báo thành công; chính sách thử lại sẽ được quyết định và kiểm thử trong
-tuần 7. Worker cần xử lý message lặp an toàn để hạn chế tạo kết quả trùng.
+được báo thành công; chính sách thử lại sẽ được quyết định trong tuần 8.
+Worker cần xử lý message lặp an toàn để hạn chế tạo kết quả trùng.
 
 ## 7. Quyết định và giả định ban đầu
 

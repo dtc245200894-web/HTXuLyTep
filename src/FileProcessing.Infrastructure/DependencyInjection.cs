@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
+using FileProcessing.Application;
 
 namespace FileProcessing.Infrastructure;
 
@@ -27,7 +28,8 @@ public static class DependencyInjection
             DataSource = storagePaths.DatabasePath
         }.ToString();
         services.AddDbContext<FileProcessingDbContext>(options =>
-            options.UseSqlite(connectionString));
+            options.UseSqlite(connectionString, sqlite =>
+                sqlite.MigrationsAssembly(typeof(FileProcessingDbContext).Assembly.FullName)));
 
         var rabbitMqOptions = new RabbitMqOptions
         {
@@ -54,6 +56,9 @@ public static class DependencyInjection
 
         services.AddSingleton<RabbitMqConnectionProvider>();
         services.AddScoped<FileProcessingDependencyCheck>();
+        services.AddScoped<IFileService, FileService>();
+        services.AddScoped<IJobService, JobService>();
+        services.AddSingleton<IJobMessagePublisher, RabbitMqJobMessagePublisher>();
 
         return services;
     }

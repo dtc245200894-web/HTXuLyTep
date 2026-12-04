@@ -28,14 +28,17 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 2. Tạo solution .NET, cấu hình môi trường phát triển và dịch vụ phụ trợ.
 3. Xây dựng API tải tệp và lưu metadata.
 4. Tạo job, lưu trạng thái và gửi message vào RabbitMQ.
-5. Xây dựng Worker xử lý tệp và cập nhật trạng thái.
-6. Hoàn thiện API tra cứu job, danh sách job và tải kết quả.
-7. Kiểm thử luồng tích hợp, lỗi, retry và hoàn thiện validation.
-8. Hoàn thiện tài liệu, hướng dẫn chạy, demo và rà soát sản phẩm.
+5. Hoàn thiện Worker nhận job, xử lý tệp và cập nhật trạng thái; bắt đầu giao
+   diện upload/tạo job.
+6. Hoàn thiện API tra cứu job, danh sách job và tải kết quả; kết nối với giao
+   diện.
+7. Hoàn thiện giao diện, tài liệu, hướng dẫn chạy và chuẩn bị demo.
+8. Kiểm thử end-to-end, kiểm tra lỗi/retry, sửa lỗi và chốt sản phẩm.
 
 ## Cấu trúc solution
 
-- `src/FileProcessing.Api`: Web API, hiện có endpoint kiểm tra `/health`.
+- `src/FileProcessing.Api`: Web API kiểm tra `/health`, tải tệp qua `POST /files`,
+  tra cứu metadata qua `GET /files/{id}` và tạo job qua `POST /jobs`.
 - `src/FileProcessing.Web`: khung giao diện Blazor, chưa có chức năng nghiệp vụ.
 - `src/FileProcessing.Worker`: tiến trình nền, sẵn sàng để bổ sung consumer.
 - `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
@@ -79,10 +82,16 @@ Khung giao diện Blazor có thể chạy riêng bằng:
 dotnet run --project src\FileProcessing.Web
 ```
 
-Các luồng tải tệp, tạo job và tiêu thụ message vẫn chưa được triển khai.
+Database tự áp dụng EF Core migrations khi API khởi động lần đầu. File SQLite
+local không được commit; migration tạo schema được lưu trong repository.
 
-## Tuần 1
+Worker nhận message, xử lý tệp, cập nhật trạng thái và lưu kết quả sẽ được triển
+khai ở các tuần tiếp theo.
 
-Đầu ra phân tích và thiết kế được ghi tại
-[`docs/week-1-design.md`](docs/week-1-design.md). Nền tảng local SQLite,
-RabbitMQ và file storage được cấu hình trong tuần 2.
+## Tiến độ hiện tại
+
+Tuần 1 hoàn thiện phân tích và khung solution tại [`docs/week-1-design.md`](docs/week-1-design.md).
+Tuần 2 cấu hình SQLite/RabbitMQ local; tuần 3 thêm migration và API upload tệp.
+Tuần 4 thêm API tạo job, lưu trạng thái `Pending` vào SQLite và publish message
+định danh job vào RabbitMQ. Nếu RabbitMQ không nhận được message, job được đánh
+dấu `Failed` và API trả `503 Service Unavailable`.

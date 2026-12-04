@@ -4,3 +4,43 @@ GET {{FileProcessing.Api_HostAddress}}/health
 Accept: application/json
 
 ###
+
+GET {{FileProcessing.Api_HostAddress}}/health/dependencies
+Accept: application/json
+
+###
+
+POST {{FileProcessing.Api_HostAddress}}/files
+Content-Type: multipart/form-data; boundary=FileUploadBoundary
+
+--FileUploadBoundary
+Content-Disposition: form-data; name="File"; filename="sample.txt"
+Content-Type: text/plain
+
+Sample file content for the asynchronous file-processing system.
+--FileUploadBoundary--
+
+###
+
+GET {{FileProcessing.Api_HostAddress}}/files/{{fileId}}
+Accept: application/json
+
+###
+
+GET {{FileProcessing.Api_HostAddress}}/files/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+###
+
+### Create a thumbnail job; replace fileId with the id returned by POST /files
+POST {{FileProcessing.Api_HostAddress}}/jobs
+Content-Type: application/json
+
+{
+  "fileId": "00000000-0000-0000-0000-000000000000",
+  "operation": "thumbnail",
+  "options": {
+    "width": 320,
+    "height": 320
+  }
+}
