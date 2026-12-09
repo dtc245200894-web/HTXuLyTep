@@ -1,0 +1,138 @@
+using System.Text.Json;
+using FileProcessing.Application;
+using FileProcessing.Domain;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using SkiaSharp;
+
+namespace FileProcessing.Infrastructure;
+
+public sealed class ProcessingJobHandler(
+    FileProcessingDbContext database,
+    FileStoragePaths storagePaths,
+    ILogger<ProcessingJobHandler> logger) : IProcessingJobHandler
+{
+    private const long MaxSourcePixels = 40_000_000;
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public async Task ProcessAsync(
+        ProcessJobMessage message,
+        CancellationToken cancellationToken)
+    {
+        var job = await database.Jobs.SingleOrDefaultAsync(
+            candidate => candidate.Id == message.JobId,
+            cancellationToken);
+        if (job is null)
+        {
+            logger.LogWarning("Received a message for missing job {JobId}.", message.JobId);
+            return;
+        }
+
+        if (job.Status is JobStatus.Completed or JobStatus.Failed)
+        {
+            logger.LogInformation(
+                "Ignoring duplicate message for terminal job {JobId} ({Status}).",
+                job.Id,
+                job.Status);
+            return;
+        }
+
+        job.MarkAsProcessing(DateTimeOffset.UtcNow);
+        await database.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await CreateThumbnailAsync(job, cancellationToken);
+        }
+        catch (Exception exception) when (
+            exception is InvalidDataException or
+                IOException or
+                JsonException or
+                ArgumentException)
+        {
+            job.MarkAsFailed("The input file could not be processed as a thumbnail.", DateTimeOffset.UtcNow);
+            await database.SaveChangesAsync(cancellationToken);
+            logger.LogWarning(exception, "Job {JobId} failed while processing its input.", job.Id);
+        }
+    }
+
+    private async Task CreateThumbnailAsync(
+        ProcessingJob job,
+        CancellationToken cancellationToken)
+    {
+        var file = await database.Files
+            .AsNoTracking()
+            .SingleOrDefaultAsync(candidate => candidate.Id == job.FileId, cancellationToken);
+        if (file is null)
+        {
+            job.MarkAsFailed("The uploaded file record no longer exists.", DateTimeOffset.UtcNow);
+            await database.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var options = JsonSerializer.Deserialize<ThumbnailOptions>(job.OptionsJson, JsonOptions)
+            ?? throw new JsonException("Thumbnail options were empty.");
+        if (options.Width is < 1 or > 4096 || options.Height is < 1 or > 4096)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Thumbnail dimensions are invalid.");
+        }
+
+        var sourcePath = Path.Combine(storagePaths.OriginalFilesDirectory, file.StorageFileName);
+        var resultFileName = $"{job.Id:N}.jpg";
+        var resultPath = Path.Combine(storagePaths.ResultsDirectory, resultFileName);
+
+        await using var sourceStream = new FileStream(
+            Path.GetFullPath(sourcePath),
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 81920,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var codec = SKCodec.Create(sourceStream)
+            ?? throw new InvalidDataException("The uploaded file is not a supported image.");
+        var imageInfo = codec.Info;
+        if (imageInfo.Width <= 0 ||
+            imageInfo.Height <= 0 ||
+            (long)imageInfo.Width * imageInfo.Height > MaxSourcePixels)
+        {
+            throw new InvalidDataException("The image dimensions exceed the processing limit.");
+        }
+
+        using var image = SKBitmap.Decode(codec)
+            ?? throw new InvalidDataException("The uploaded file is not a supported image.");
+        var scale = Math.Min(
+            (double)options.Width / image.Width,
+            (double)options.Height / image.Height);
+        var outputSize = new SKImageInfo(
+            Math.Max(1, (int)Math.Round(image.Width * scale)),
+            Math.Max(1, (int)Math.Round(image.Height * scale)));
+        using var thumbnail = image.Resize(
+            outputSize,
+            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+            ?? throw new InvalidDataException("The image could not be resized.");
+        using var flattenedThumbnail = new SKBitmap(outputSize);
+        flattenedThumbnail.Erase(SKColors.White);
+        using (var canvas = new SKCanvas(flattenedThumbnail))
+        {
+            canvas.DrawBitmap(
+                thumbnail,
+                new SKPoint(0, 0),
+                new SKSamplingOptions(SKFilterMode.Nearest),
+                paint: null);
+        }
+
+        using var encodedImage = SKImage.FromBitmap(flattenedThumbnail);
+        using var encodedData = encodedImage.Encode(SKEncodedImageFormat.Jpeg, quality: 85)
+            ?? throw new InvalidDataException("The thumbnail could not be encoded.");
+        await File.WriteAllBytesAsync(
+            Path.GetFullPath(resultPath),
+            encodedData.ToArray(),
+            cancellationToken);
+
+        job.MarkAsCompleted(resultFileName, DateTimeOffset.UtcNow);
+        await database.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Job {JobId} completed and saved {ResultFileName}.", job.Id, resultFileName);
+    }
+
+    private sealed record ThumbnailOptions(int Width, int Height);
+}

@@ -59,6 +59,7 @@ public static class DependencyInjection
         services.AddScoped<IFileService, FileService>();
         services.AddScoped<IJobService, JobService>();
         services.AddSingleton<IJobMessagePublisher, RabbitMqJobMessagePublisher>();
+        services.AddScoped<IProcessingJobHandler, ProcessingJobHandler>();
 
         return services;
     }

@@ -13,6 +13,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using SkiaSharp;
 
 namespace FileProcessing.IntegrationTests;
 
@@ -123,6 +124,15 @@ public sealed class FilesApiTests
             Assert.Equal(JobStatus.Pending, storedJob.Status);
             Assert.Equal("{\"width\":640,\"height\":480}", storedJob.OptionsJson);
 
+            var processingHandler = scope.ServiceProvider
+                .GetRequiredService<IProcessingJobHandler>();
+            await processingHandler.ProcessAsync(
+                new ProcessJobMessage(jobResponse.Id),
+                CancellationToken.None);
+            Assert.Equal(
+                JobStatus.Failed,
+                (await database.Jobs.SingleAsync()).Status);
+
             publisher.ShouldFail = true;
             using var queueFailureResponse = await client.PostAsJsonAsync(
                 "/jobs",
@@ -132,7 +142,9 @@ public sealed class FilesApiTests
                     Operation = "thumbnail"
                 });
             Assert.Equal(HttpStatusCode.ServiceUnavailable, queueFailureResponse.StatusCode);
-            Assert.Single(await database.Jobs.Where(job => job.Status == JobStatus.Failed).ToListAsync());
+            Assert.Equal(
+                2,
+                await database.Jobs.CountAsync(job => job.Status == JobStatus.Failed));
 
             var appliedMigrations = await database.Database.GetAppliedMigrationsAsync();
             Assert.Equal(2, appliedMigrations.Count());
@@ -152,6 +164,82 @@ public sealed class FilesApiTests
             Assert.DoesNotContain(
                 Directory.GetFiles(Path.Combine(dataDirectory, "files", "originals")),
                 path => !path.EndsWith($"{file.Id:N}.bin", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(dataDirectoryVariable, previousDataDirectory);
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dataDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessingJobCreatesJpegThumbnailAndIgnoresDuplicateDelivery()
+    {
+        var dataDirectory = CreateTemporaryDirectory();
+        const string dataDirectoryVariable = "FileProcessing__DataDirectory";
+        var previousDataDirectory = Environment.GetEnvironmentVariable(dataDirectoryVariable);
+        Environment.SetEnvironmentVariable(dataDirectoryVariable, dataDirectory);
+
+        try
+        {
+            using var factory = CreateFactory(new RecordingJobMessagePublisher());
+            using var client = factory.CreateClient();
+            using var bitmap = new SKBitmap(128, 64);
+            bitmap.Erase(SKColors.CornflowerBlue);
+            using var image = SKImage.FromBitmap(bitmap);
+            using var encodedImage = image.Encode(SKEncodedImageFormat.Png, 100);
+            using var form = new MultipartFormDataContent();
+            using var fileContent = new ByteArrayContent(encodedImage.ToArray());
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(fileContent, "File", "thumbnail-source.png");
+
+            using var uploadResponse = await client.PostAsync("/files", form);
+            Assert.Equal(HttpStatusCode.Created, uploadResponse.StatusCode);
+            var uploadedFile = await uploadResponse.Content.ReadFromJsonAsync<FileResponse>();
+            Assert.NotNull(uploadedFile);
+
+            using var jobResponse = await client.PostAsJsonAsync(
+                "/jobs",
+                new CreateJobRequest
+                {
+                    FileId = uploadedFile.Id,
+                    Operation = "thumbnail",
+                    Options = new ThumbnailOptionsRequest { Width = 320, Height = 320 }
+                });
+            Assert.Equal(HttpStatusCode.Accepted, jobResponse.StatusCode);
+            var job = await jobResponse.Content.ReadFromJsonAsync<JobResponse>();
+            Assert.NotNull(job);
+
+            await using var scope = factory.Services.CreateAsyncScope();
+            var handler = scope.ServiceProvider.GetRequiredService<IProcessingJobHandler>();
+            var message = new ProcessJobMessage(job.Id);
+            await handler.ProcessAsync(message, CancellationToken.None);
+
+            var database = scope.ServiceProvider.GetRequiredService<FileProcessingDbContext>();
+            var completedJob = await database.Jobs
+                .AsNoTracking()
+                .SingleAsync(candidate => candidate.Id == job.Id);
+            Assert.Equal(JobStatus.Completed, completedJob.Status);
+            Assert.NotNull(completedJob.StartedAt);
+            Assert.NotNull(completedJob.CompletedAt);
+            Assert.NotNull(completedJob.ResultFileName);
+            Assert.Equal($"{job.Id:N}.jpg", completedJob.ResultFileName);
+
+            var thumbnailPath = Path.Combine(
+                dataDirectory,
+                "files",
+                "results",
+                completedJob.ResultFileName);
+            using var thumbnail = SKBitmap.Decode(thumbnailPath);
+            Assert.NotNull(thumbnail);
+            Assert.Equal(320, thumbnail.Width);
+            Assert.Equal(160, thumbnail.Height);
+
+            await handler.ProcessAsync(message, CancellationToken.None);
+            Assert.Equal(
+                JobStatus.Completed,
+                (await database.Jobs.AsNoTracking().SingleAsync(candidate => candidate.Id == job.Id)).Status);
         }
         finally
         {

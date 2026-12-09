@@ -1,7 +1,260 @@
 ﻿@page "/"
+@using System.Net.Http.Headers
+@using System.Text.Json
+@using FileProcessing.Web.Models
+@inject HttpClient Api
 
-<PageTitle>File Processing</PageTitle>
+<PageTitle>FileFlow | Xử lý tệp</PageTitle>
 
-<h1>Hệ thống xử lý tệp bất đồng bộ</h1>
+<div class="app-shell">
+    <header class="topbar">
+        <a class="brand" href="/" aria-label="FileFlow trang chủ">
+            <span class="brand-mark">F</span>
+            <span>fileflow<span class="brand-dot">.</span></span>
+        </a>
+        <span class="service-indicator"><span class="indicator-dot"></span> Hệ thống xử lý tệp</span>
+    </header>
 
-<p>Giao diện sẽ được xây dựng trong các tuần tiếp theo.</p>
+    <main class="workspace">
+        <section class="intro">
+            <p class="eyebrow">XỬ LÝ TỆP BẤT ĐỒNG BỘ</p>
+            <h1>Tệp của bạn.<br /><span>Kết quả trong chốc lát.</span></h1>
+            <p class="intro-copy">
+                Tải ảnh lên và tạo yêu cầu thumbnail. Worker sẽ xử lý ở chế độ nền,
+                bạn không cần chờ trên trang này.
+            </p>
+        </section>
+
+        <section class="upload-card" aria-labelledby="upload-title">
+            <div class="card-heading">
+                <div>
+                    <p class="step-label">BẮT ĐẦU MỘT TÁC VỤ</p>
+                    <h2 id="upload-title">Tạo thumbnail</h2>
+                </div>
+                <span class="operation-badge"><span aria-hidden="true">▧</span> IMAGE</span>
+            </div>
+
+            <label class="drop-zone @(SelectedFile is null ? string.Empty : "has-file")" for="file-input">
+                <InputFile id="file-input" OnChange="SelectFile" accept="image/*" />
+                <span class="upload-icon" aria-hidden="true">↑</span>
+                @if (SelectedFile is null)
+                {
+                    <span class="drop-title">Chọn ảnh để tải lên</span>
+                    <span class="drop-hint">Nhấn để duyệt tệp trên thiết bị của bạn</span>
+                }
+                else
+                {
+                    <span class="drop-title">@SelectedFile.Name</span>
+                    <span class="drop-hint">@FormatSize(SelectedFile.Size) · Nhấn để chọn ảnh khác</span>
+                }
+                <span class="file-limits">PNG, JPG, WEBP <span>·</span> Tối đa 50 MB</span>
+            </label>
+
+            <div class="options-row">
+                <div>
+                    <span class="option-title">Kích thước tối đa</span>
+                    <span class="option-description">Giữ nguyên tỷ lệ ảnh</span>
+                </div>
+                <div class="dimension-fields">
+                    <label>
+                        <span class="visually-hidden">Chiều rộng</span>
+                        <input type="number" min="1" max="4096" @bind="Width" aria-label="Chiều rộng thumbnail" />
+                    </label>
+                    <span class="dimension-separator">×</span>
+                    <label>
+                        <span class="visually-hidden">Chiều cao</span>
+                        <input type="number" min="1" max="4096" @bind="Height" aria-label="Chiều cao thumbnail" />
+                    </label>
+                    <span class="pixel-unit">px</span>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <div class="notice notice-error" role="alert">
+                    <span class="notice-icon" aria-hidden="true">!</span>
+                    <span>@ErrorMessage</span>
+                </div>
+            }
+
+            @if (Job is not null)
+            {
+                <div class="notice notice-success" role="status">
+                    <span class="notice-icon" aria-hidden="true">✓</span>
+                    <span>
+                        <strong>Đã đưa vào hàng đợi</strong>
+                        <small>Job ID: <code>@Job.Id</code></small>
+                    </span>
+                    <span class="pending-pill">ĐÃ GỬI</span>
+                </div>
+            }
+            else if (UploadedFile is not null)
+            {
+                <div class="notice notice-info" role="status">
+                    <span class="notice-icon" aria-hidden="true">i</span>
+                    <span>Ảnh đã tải lên. Nhấn nút bên dưới để gửi yêu cầu xử lý.</span>
+                </div>
+            }
+
+            <button class="submit-button" type="button" @onclick="SubmitAsync"
+                    disabled="@(IsBusy || SelectedFile is null || UploadedFile is not null)">
+                @if (IsBusy)
+                {
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Đang gửi yêu cầu...</span>
+                }
+                else
+                {
+                    <span>Tải lên và xử lý</span>
+                    <span class="button-arrow" aria-hidden="true">↗</span>
+                }
+            </button>
+            <p class="privacy-note"><span aria-hidden="true">⌑</span> Tệp được lưu riêng trên máy chủ của bạn.</p>
+        </section>
+
+        <footer class="page-footer">
+            <span>FILEFLOW <span class="footer-divider">/</span> BẢN THỬ NGHIỆM</span>
+            <span>Xử lý bất đồng bộ · An toàn · Đơn giản</span>
+        </footer>
+    </main>
+</div>
+
+@code {
+    private const long MaxFileSizeBytes = 50 * 1024 * 1024;
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private IBrowserFile? SelectedFile { get; set; }
+
+    private UploadedFileResponse? UploadedFile { get; set; }
+
+    private CreatedJobResponse? Job { get; set; }
+
+    private string? ErrorMessage { get; set; }
+
+    private bool IsBusy { get; set; }
+
+    private int Width { get; set; } = 320;
+
+    private int Height { get; set; } = 320;
+
+    private void SelectFile(InputFileChangeEventArgs args)
+    {
+        SelectedFile = args.File;
+        UploadedFile = null;
+        Job = null;
+        ErrorMessage = null;
+    }
+
+    private async Task SubmitAsync()
+    {
+        ErrorMessage = null;
+        if (SelectedFile is null)
+        {
+            ErrorMessage = "Chọn một ảnh trước khi tiếp tục.";
+            return;
+        }
+
+        if (SelectedFile.Size is <= 0 or > MaxFileSizeBytes)
+        {
+            ErrorMessage = "Ảnh phải có dung lượng từ 1 byte đến 50 MB.";
+            return;
+        }
+
+        if (Width is < 1 or > 4096 || Height is < 1 or > 4096)
+        {
+            ErrorMessage = "Chiều rộng và chiều cao phải nằm trong khoảng 1–4096 px.";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            using var uploadContent = new MultipartFormDataContent();
+            await using var fileStream = SelectedFile.OpenReadStream(MaxFileSizeBytes);
+            using var streamContent = new StreamContent(fileStream);
+            if (MediaTypeHeaderValue.TryParse(SelectedFile.ContentType, out var contentType))
+            {
+                streamContent.Headers.ContentType = contentType;
+            }
+            uploadContent.Add(streamContent, "File", Path.GetFileName(SelectedFile.Name));
+
+            using var uploadResponse = await Api.PostAsync("files", uploadContent);
+            if (!uploadResponse.IsSuccessStatusCode)
+            {
+                ErrorMessage = await ReadApiErrorAsync(uploadResponse);
+                return;
+            }
+
+            UploadedFile = await uploadResponse.Content.ReadFromJsonAsync<UploadedFileResponse>();
+            if (UploadedFile is null)
+            {
+                ErrorMessage = "API tải tệp lên nhưng không trả về thông tin tệp.";
+                return;
+            }
+
+            using var jobResponse = await Api.PostAsJsonAsync(
+                "jobs",
+                new CreateJobPayload(
+                    UploadedFile.Id,
+                    "thumbnail",
+                    new ThumbnailOptionsPayload(Width, Height)),
+                JsonOptions);
+
+            if (!jobResponse.IsSuccessStatusCode)
+            {
+                ErrorMessage = $"Ảnh đã tải lên (ID: {UploadedFile.Id}), nhưng chưa tạo được job. {await ReadApiErrorAsync(jobResponse)}";
+                return;
+            }
+
+            Job = await jobResponse.Content.ReadFromJsonAsync<CreatedJobResponse>();
+            if (Job is null)
+            {
+                ErrorMessage = "API đã nhận yêu cầu nhưng không trả về thông tin job.";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Không kết nối được API. Hãy kiểm tra API đang chạy tại http://localhost:5286.";
+        }
+        catch (IOException)
+        {
+            ErrorMessage = "Không đọc được ảnh đã chọn. Hãy chọn lại tệp rồi thử lần nữa.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static async Task<string> ReadApiErrorAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+            if (problem.TryGetProperty("detail", out var detail) &&
+                detail.ValueKind == JsonValueKind.String)
+            {
+                return detail.GetString() ?? $"API trả về lỗi {(int)response.StatusCode}.";
+            }
+
+            if (problem.TryGetProperty("title", out var title) &&
+                title.ValueKind == JsonValueKind.String)
+            {
+                return title.GetString() ?? $"API trả về lỗi {(int)response.StatusCode}.";
+            }
+        }
+        catch (JsonException)
+        {
+            return $"API trả về lỗi {(int)response.StatusCode}.";
+        }
+
+        return $"API trả về lỗi {(int)response.StatusCode}.";
+    }
+
+    private static string FormatSize(long sizeBytes)
+    {
+        return sizeBytes >= 1024 * 1024
+            ? $"{sizeBytes / (1024d * 1024d):0.##} MB"
+            : $"{sizeBytes / 1024d:0.##} KB";
+    }
+}

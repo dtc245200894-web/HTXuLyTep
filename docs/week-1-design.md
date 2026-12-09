@@ -63,7 +63,9 @@ vào RabbitMQ. API phản hồi sau khi ghi nhận yêu cầu, không chờ Work
 Tuần 4 hỗ trợ operation `thumbnail`; nếu không truyền options, kích thước mặc
 định là 320x320. Message RabbitMQ chỉ chứa `jobId`, còn trạng thái ban đầu được
 lưu là `Pending`. API trả `503` và lưu job ở trạng thái `Failed` nếu message
-không thể được publish. Các endpoint tra cứu/tải kết quả sẽ được triển khai sau.
+không thể được publish. Worker tạo ảnh JPEG trong storage kết quả, giữ nguyên
+tỷ lệ trong giới hạn width/height, rồi cập nhật trạng thái `Completed`.
+Các endpoint tra cứu/tải kết quả sẽ được triển khai sau.
 
 ## 5. Mô hình dữ liệu ban đầu
 

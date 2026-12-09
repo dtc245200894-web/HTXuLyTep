@@ -41,6 +41,21 @@ public sealed class ProcessingJob
 
     public string? ErrorMessage { get; private set; }
 
+    public void MarkAsProcessing(DateTimeOffset startedAt)
+    {
+        Status = JobStatus.Processing;
+        StartedAt ??= startedAt;
+        ErrorMessage = null;
+    }
+
+    public void MarkAsCompleted(string resultFileName, DateTimeOffset completedAt)
+    {
+        Status = JobStatus.Completed;
+        ResultFileName = resultFileName;
+        CompletedAt = completedAt;
+        ErrorMessage = null;
+    }
+
     public void MarkAsFailed(string errorMessage, DateTimeOffset completedAt)
     {
         Status = JobStatus.Failed;

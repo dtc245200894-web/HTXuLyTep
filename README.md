@@ -39,8 +39,8 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 
 - `src/FileProcessing.Api`: Web API kiểm tra `/health`, tải tệp qua `POST /files`,
   tra cứu metadata qua `GET /files/{id}` và tạo job qua `POST /jobs`.
-- `src/FileProcessing.Web`: khung giao diện Blazor, chưa có chức năng nghiệp vụ.
-- `src/FileProcessing.Worker`: tiến trình nền, sẵn sàng để bổ sung consumer.
+- `src/FileProcessing.Web`: giao diện Blazor để chọn ảnh, upload và tạo job thumbnail.
+- `src/FileProcessing.Worker`: consumer RabbitMQ, tạo thumbnail và cập nhật trạng thái job.
 - `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
 - `src/FileProcessing.Domain`: mô hình và quy tắc nghiệp vụ.
 - `src/FileProcessing.Infrastructure`: cấu hình SQLite, RabbitMQ và thư mục file storage.
@@ -62,31 +62,38 @@ RabbitMQ mặc định dùng tài khoản local `guest`/`guest`. Có thể cấu
 các biến môi trường `RabbitMq__HostName`, `RabbitMq__Port`, `RabbitMq__UserName`,
 `RabbitMq__Password` và `RabbitMq__VirtualHost`; không lưu mật khẩu thật trong Git.
 
+Chạy một lần sau khi clone repository (hoặc khi có thay đổi package):
+
 ```powershell
 dotnet restore
 dotnet build
-dotnet run --project src\FileProcessing.Api
 ```
 
-Sau khi API chạy, `GET /health` kiểm tra API còn hoạt động và
-`GET /health/dependencies` kiểm tra SQLite, file storage và RabbitMQ.
-Worker kết nối SQLite và RabbitMQ khi khởi động, có thể chạy riêng bằng:
+Mở **3 terminal** tại thư mục gốc repository, rồi chạy mỗi lệnh trong terminal
+riêng:
+
+```powershell
+dotnet run --project src\FileProcessing.Api
+```
 
 ```powershell
 dotnet run --project src\FileProcessing.Worker
 ```
 
-Khung giao diện Blazor có thể chạy riêng bằng:
-
 ```powershell
 dotnet run --project src\FileProcessing.Web
 ```
 
+Mở giao diện tại `http://localhost:5082/`. API chạy tại `http://localhost:5286/`.
+
 Database tự áp dụng EF Core migrations khi API khởi động lần đầu. File SQLite
 local không được commit; migration tạo schema được lưu trong repository.
 
-Worker nhận message, xử lý tệp, cập nhật trạng thái và lưu kết quả sẽ được triển
-khai ở các tuần tiếp theo.
+Trong giao diện, chọn ảnh PNG/JPEG/WebP, đặt chiều rộng/chiều cao rồi nhấn
+**Tải lên và xử lý**. Worker nhận job từ RabbitMQ và lưu thumbnail JPEG trong
+`data/files/results`. API health check: `/health` và `/health/dependencies`.
+
+SkiaSharp dùng native assets Win32 cho môi trường Windows hiện tại.
 
 ## Tiến độ hiện tại
 
@@ -95,3 +102,5 @@ Tuần 2 cấu hình SQLite/RabbitMQ local; tuần 3 thêm migration và API upl
 Tuần 4 thêm API tạo job, lưu trạng thái `Pending` vào SQLite và publish message
 định danh job vào RabbitMQ. Nếu RabbitMQ không nhận được message, job được đánh
 dấu `Failed` và API trả `503 Service Unavailable`.
+Tuần 5 thêm consumer RabbitMQ để tạo thumbnail JPEG, cập nhật trạng thái job,
+cùng giao diện Blazor upload ảnh và tạo job.
