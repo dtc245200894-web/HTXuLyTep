@@ -8,7 +8,9 @@ namespace FileProcessing.Api.Controllers;
 /// <summary>Uploads files and retrieves their metadata.</summary>
 [ApiController]
 [Route("files")]
-public sealed class FilesController(IFileService fileService) : ControllerBase
+public sealed class FilesController(
+    IFileService fileService,
+    IJobService jobService) : ControllerBase
 {
     /// <summary>Stores an uploaded file and returns its metadata.</summary>
     /// <param name="request">Multipart form containing the file.</param>
@@ -65,6 +67,22 @@ public sealed class FilesController(IFileService fileService) : ControllerBase
     {
         var storedFile = await fileService.GetByIdAsync(id, cancellationToken);
         return storedFile is null ? NotFound() : Ok(ToResponse(storedFile));
+    }
+
+    /// <summary>Downloads the latest completed result for a file.</summary>
+    /// <param name="id">The uploaded file identifier.</param>
+    /// <param name="cancellationToken">Token used to cancel the lookup.</param>
+    [HttpGet("{id:guid}/result")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DownloadResult(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var result = await jobService.GetResultByFileIdAsync(id, cancellationToken);
+        return result is null
+            ? NotFound()
+            : PhysicalFile(result.Path, result.ContentType, result.DownloadName);
     }
 
     private static FileResponse ToResponse(StoredFile file)

@@ -60,7 +60,6 @@ public static class DependencyInjection
         services.AddScoped<IJobService, JobService>();
         services.AddSingleton<IJobMessagePublisher, RabbitMqJobMessagePublisher>();
         services.AddScoped<IProcessingJobHandler, ProcessingJobHandler>();
-
         return services;
     }
 }

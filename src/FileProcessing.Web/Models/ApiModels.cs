@@ -10,7 +10,7 @@ public sealed record UploadedFileResponse(
 public sealed record CreateJobPayload(
     Guid FileId,
     string Operation,
-    ThumbnailOptionsPayload Options);
+    ThumbnailOptionsPayload? Options);
 
 public sealed record ThumbnailOptionsPayload(int Width, int Height);
 
@@ -19,4 +19,14 @@ public sealed record CreatedJobResponse(
     Guid FileId,
     string Operation,
     string Status,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt,
+    string? ErrorMessage,
+    string? ResultUrl);
+
+public sealed record JobListPayload(
+    IReadOnlyList<CreatedJobResponse> Items,
+    int Limit,
+    int Offset,
+    int TotalCount);

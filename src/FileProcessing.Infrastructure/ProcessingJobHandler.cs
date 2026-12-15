@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.IO.Compression;
 using FileProcessing.Application;
 using FileProcessing.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -42,7 +43,17 @@ public sealed class ProcessingJobHandler(
 
         try
         {
-            await CreateThumbnailAsync(job, cancellationToken);
+            switch (job.Operation)
+            {
+                case "thumbnail":
+                    await CreateThumbnailAsync(job, cancellationToken);
+                    break;
+                case "compress-docx":
+                    await CompressDocxAsync(job, cancellationToken);
+                    break;
+                default:
+                    throw new InvalidDataException("The job operation is not supported.");
+            }
         }
         catch (Exception exception) when (
             exception is InvalidDataException or
@@ -50,7 +61,9 @@ public sealed class ProcessingJobHandler(
                 JsonException or
                 ArgumentException)
         {
-            job.MarkAsFailed("The input file could not be processed as a thumbnail.", DateTimeOffset.UtcNow);
+            job.MarkAsFailed(
+                "The input file could not be processed for this operation.",
+                DateTimeOffset.UtcNow);
             await database.SaveChangesAsync(cancellationToken);
             logger.LogWarning(exception, "Job {JobId} failed while processing its input.", job.Id);
         }
@@ -132,6 +145,71 @@ public sealed class ProcessingJobHandler(
         job.MarkAsCompleted(resultFileName, DateTimeOffset.UtcNow);
         await database.SaveChangesAsync(cancellationToken);
         logger.LogInformation("Job {JobId} completed and saved {ResultFileName}.", job.Id, resultFileName);
+    }
+
+    private async Task CompressDocxAsync(
+        ProcessingJob job,
+        CancellationToken cancellationToken)
+    {
+        var sourcePath = await GetSourcePathAsync(job, cancellationToken);
+        ValidateDocx(sourcePath);
+        var resultFileName = $"{job.Id:N}.docx.gz";
+        var resultPath = Path.Combine(storagePaths.ResultsDirectory, resultFileName);
+
+        await using (var source = new FileStream(
+            sourcePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 81920,
+            FileOptions.Asynchronous | FileOptions.SequentialScan))
+        await using (var destination = new FileStream(
+            resultPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 81920,
+            FileOptions.Asynchronous | FileOptions.SequentialScan))
+        await using (var gzip = new GZipStream(destination, CompressionLevel.Optimal))
+        {
+            await source.CopyToAsync(gzip, cancellationToken);
+        }
+
+        job.MarkAsCompleted(resultFileName, DateTimeOffset.UtcNow);
+        await database.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Job {JobId} compressed the uploaded DOCX.", job.Id);
+    }
+
+    private async Task<string> GetSourcePathAsync(
+        ProcessingJob job,
+        CancellationToken cancellationToken)
+    {
+        var file = await database.Files
+            .AsNoTracking()
+            .SingleOrDefaultAsync(candidate => candidate.Id == job.FileId, cancellationToken);
+        if (file is null)
+        {
+            throw new InvalidDataException("The uploaded file record no longer exists.");
+        }
+
+        var sourcePath = Path.GetFullPath(
+            Path.Combine(storagePaths.OriginalFilesDirectory, file.StorageFileName));
+        if (!File.Exists(sourcePath))
+        {
+            throw new FileNotFoundException("The uploaded file is missing from storage.", sourcePath);
+        }
+
+        return sourcePath;
+    }
+
+    private static void ValidateDocx(string sourcePath)
+    {
+        using var archive = ZipFile.OpenRead(sourcePath);
+        if (archive.GetEntry("[Content_Types].xml") is null ||
+            archive.GetEntry("word/document.xml") is null)
+        {
+            throw new InvalidDataException("The uploaded file is not a valid DOCX document.");
+        }
     }
 
     private sealed record ThumbnailOptions(int Width, int Height);

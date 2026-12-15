@@ -19,8 +19,8 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 - Xử lý bất đồng bộ bằng Worker, không giữ request HTTP trong lúc chờ xử lý.
 - Theo dõi các trạng thái `Pending`, `Processing`, `Completed`, `Failed`.
 - Liệt kê/tra cứu job và tải kết quả khi xử lý thành công.
-- Thao tác xử lý đầu tiên dự kiến: tạo thumbnail; các thao tác khác được bổ sung
-  sau khi luồng cơ bản hoạt động.
+- Tạo thumbnail JPEG cho ảnh PNG/JPEG/WebP.
+- Nén DOCX thành tệp GZip (`.docx.gz`).
 
 ## Lộ trình dự kiến (8 tuần)
 
@@ -38,9 +38,13 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 ## Cấu trúc solution
 
 - `src/FileProcessing.Api`: Web API kiểm tra `/health`, tải tệp qua `POST /files`,
-  tra cứu metadata qua `GET /files/{id}` và tạo job qua `POST /jobs`.
-- `src/FileProcessing.Web`: giao diện Blazor để chọn ảnh, upload và tạo job thumbnail.
-- `src/FileProcessing.Worker`: consumer RabbitMQ, tạo thumbnail và cập nhật trạng thái job.
+  tra cứu metadata qua `GET /files/{id}`, tạo job qua `POST /jobs`, liệt kê/tra
+  cứu qua `GET /jobs` và `GET /jobs/{id}`, tải kết quả qua
+  `GET /jobs/{id}/result` hoặc `GET /files/{id}/result`.
+- `src/FileProcessing.Web`: giao diện Blazor để upload ảnh/DOCX, tạo job, theo
+  dõi trạng thái và tải kết quả.
+- `src/FileProcessing.Worker`: consumer RabbitMQ, xử lý ảnh và DOCX, cập nhật
+  trạng thái job.
 - `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
 - `src/FileProcessing.Domain`: mô hình và quy tắc nghiệp vụ.
 - `src/FileProcessing.Infrastructure`: cấu hình SQLite, RabbitMQ và thư mục file storage.
@@ -89,9 +93,12 @@ Mở giao diện tại `http://localhost:5082/`. API chạy tại `http://localh
 Database tự áp dụng EF Core migrations khi API khởi động lần đầu. File SQLite
 local không được commit; migration tạo schema được lưu trong repository.
 
-Trong giao diện, chọn ảnh PNG/JPEG/WebP, đặt chiều rộng/chiều cao rồi nhấn
-**Tải lên và xử lý**. Worker nhận job từ RabbitMQ và lưu thumbnail JPEG trong
-`data/files/results`. API health check: `/health` và `/health/dependencies`.
+Trong giao diện, chọn thao tác và tệp phù hợp rồi nhấn **Tải lên và xử lý**.
+Thumbnail yêu cầu PNG/JPEG/WebP; thao tác nén yêu cầu DOCX. Kết quả được lưu
+trong `data/files/results`. Nén DOCX hiện dùng GZip, vì vậy kết quả có đuôi
+`.docx.gz` và cần giải nén trước khi mở trong Word; do DOCX vốn đã là ZIP nên
+nén thêm có thể không giảm kích thước. API health check: `/health` và
+`/health/dependencies`.
 
 SkiaSharp dùng native assets Win32 cho môi trường Windows hiện tại.
 
@@ -103,4 +110,5 @@ Tuần 4 thêm API tạo job, lưu trạng thái `Pending` vào SQLite và publi
 định danh job vào RabbitMQ. Nếu RabbitMQ không nhận được message, job được đánh
 dấu `Failed` và API trả `503 Service Unavailable`.
 Tuần 5 thêm consumer RabbitMQ để tạo thumbnail JPEG, cập nhật trạng thái job,
-cùng giao diện Blazor upload ảnh và tạo job.
+cùng giao diện Blazor upload ảnh và tạo job. Tuần 6 thêm tra cứu/phân trang job,
+tải kết quả, cập nhật giao diện theo dõi trạng thái và hỗ trợ nén DOCX.

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using FileProcessing.Api.Models;
 using FileProcessing.Application;
@@ -45,7 +47,7 @@ public sealed class FilesApiTests
             using var form = new MultipartFormDataContent();
             using var fileContent = new ByteArrayContent(expectedContent);
             fileContent.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
-            form.Add(fileContent, "File", @"..\..\sample.txt");
+            form.Add(fileContent, "File", @"..\..\sample.png");
 
             using var response = await client.PostAsync("/files", form);
 
@@ -53,7 +55,7 @@ public sealed class FilesApiTests
             Assert.NotNull(response.Headers.Location);
             var file = await response.Content.ReadFromJsonAsync<FileResponse>();
             Assert.NotNull(file);
-            Assert.Equal("sample.txt", file.OriginalName);
+            Assert.Equal("sample.png", file.OriginalName);
             Assert.Equal("text/plain", file.ContentType);
             Assert.Equal(expectedContent.Length, file.SizeBytes);
 
@@ -249,6 +251,191 @@ public sealed class FilesApiTests
         }
     }
 
+    [Fact]
+    public async Task JobsCanBeQueriedAndCompletedResultsDownloaded()
+    {
+        var dataDirectory = CreateTemporaryDirectory();
+        const string dataDirectoryVariable = "FileProcessing__DataDirectory";
+        var previousDataDirectory = Environment.GetEnvironmentVariable(dataDirectoryVariable);
+        Environment.SetEnvironmentVariable(dataDirectoryVariable, dataDirectory);
+
+        try
+        {
+            using var factory = CreateFactory(new RecordingJobMessagePublisher());
+            using var client = factory.CreateClient();
+            using var bitmap = new SKBitmap(32, 24);
+            bitmap.Erase(SKColors.DarkSeaGreen);
+            using var image = SKImage.FromBitmap(bitmap);
+            using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+            using var form = new MultipartFormDataContent();
+            using var fileContent = new ByteArrayContent(png.ToArray());
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(fileContent, "File", "download-source.png");
+
+            using var uploadResponse = await client.PostAsync("/files", form);
+            var file = await uploadResponse.Content.ReadFromJsonAsync<FileResponse>();
+            Assert.NotNull(file);
+
+            using var createResponse = await client.PostAsJsonAsync(
+                "/jobs",
+                new CreateJobRequest
+                {
+                    FileId = file.Id,
+                    Operation = "thumbnail"
+                });
+            var createdJob = await createResponse.Content.ReadFromJsonAsync<JobResponse>();
+            Assert.NotNull(createdJob);
+
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider
+                .GetRequiredService<IProcessingJobHandler>()
+                .ProcessAsync(
+                    new ProcessJobMessage(createdJob.Id),
+                    CancellationToken.None);
+
+            using var jobResponse = await client.GetAsync($"/jobs/{createdJob.Id:D}");
+            Assert.Equal(HttpStatusCode.OK, jobResponse.StatusCode);
+            var job = await jobResponse.Content.ReadFromJsonAsync<JobResponse>();
+            Assert.NotNull(job);
+            Assert.Equal("Completed", job.Status);
+            Assert.Equal($"/jobs/{createdJob.Id:D}/result", job.ResultUrl);
+            Assert.NotNull(job.StartedAt);
+            Assert.NotNull(job.CompletedAt);
+
+            using var listResponse = await client.GetAsync("/jobs?limit=10&offset=0");
+            Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+            var list = await listResponse.Content.ReadFromJsonAsync<JobListResponse>();
+            Assert.NotNull(list);
+            Assert.Equal(1, list.TotalCount);
+            Assert.Equal(createdJob.Id, Assert.Single(list.Items).Id);
+
+            using var invalidPageResponse = await client.GetAsync("/jobs?limit=101");
+            Assert.Equal(HttpStatusCode.BadRequest, invalidPageResponse.StatusCode);
+
+            using var downloadResponse = await client.GetAsync(job.ResultUrl);
+            Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+            Assert.Equal("image/jpeg", downloadResponse.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(
+                $"{createdJob.Id:N}.jpg",
+                downloadResponse.Content.Headers.ContentDisposition?.FileNameStar ??
+                downloadResponse.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
+            var downloadedBytes = await downloadResponse.Content.ReadAsByteArrayAsync();
+            Assert.True(downloadedBytes.Length > 0);
+            Assert.Equal(0xFF, downloadedBytes[0]);
+            Assert.Equal(0xD8, downloadedBytes[1]);
+
+            using var secondCreateResponse = await client.PostAsJsonAsync(
+                "/jobs",
+                new CreateJobRequest
+                {
+                    FileId = file.Id,
+                    Operation = "thumbnail"
+                });
+            Assert.Equal(HttpStatusCode.Accepted, secondCreateResponse.StatusCode);
+            var secondJob = await secondCreateResponse.Content.ReadFromJsonAsync<JobResponse>();
+            Assert.NotNull(secondJob);
+            await scope.ServiceProvider
+                .GetRequiredService<IProcessingJobHandler>()
+                .ProcessAsync(
+                    new ProcessJobMessage(secondJob.Id),
+                    CancellationToken.None);
+
+            using var firstJobDownload = await client.GetAsync(job.ResultUrl);
+            Assert.Equal(HttpStatusCode.OK, firstJobDownload.StatusCode);
+            Assert.Equal(
+                $"{createdJob.Id:N}.jpg",
+                firstJobDownload.Content.Headers.ContentDisposition?.FileNameStar ??
+                firstJobDownload.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
+
+            using var latestFileDownload = await client.GetAsync(
+                $"/files/{file.Id:D}/result");
+            Assert.Equal(HttpStatusCode.OK, latestFileDownload.StatusCode);
+            Assert.Equal(
+                $"{secondJob.Id:N}.jpg",
+                latestFileDownload.Content.Headers.ContentDisposition?.FileNameStar ??
+                latestFileDownload.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
+
+            using var updatedListResponse = await client.GetAsync("/jobs?limit=1&offset=0");
+            var updatedList = await updatedListResponse.Content.ReadFromJsonAsync<JobListResponse>();
+            Assert.NotNull(updatedList);
+            Assert.Equal(2, updatedList.TotalCount);
+            Assert.Single(updatedList.Items);
+
+            using var missingResultResponse = await client.GetAsync(
+                $"/files/{Guid.NewGuid():D}/result");
+            Assert.Equal(HttpStatusCode.NotFound, missingResultResponse.StatusCode);
+
+            using var missingJobResponse = await client.GetAsync($"/jobs/{Guid.NewGuid():D}");
+            Assert.Equal(HttpStatusCode.NotFound, missingJobResponse.StatusCode);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(dataDirectoryVariable, previousDataDirectory);
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dataDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CompressDocxJobProducesDownloadableGzipArchive()
+    {
+        var dataDirectory = CreateTemporaryDirectory();
+        const string dataDirectoryVariable = "FileProcessing__DataDirectory";
+        var previousDataDirectory = Environment.GetEnvironmentVariable(dataDirectoryVariable);
+        Environment.SetEnvironmentVariable(dataDirectoryVariable, dataDirectory);
+        var originalDocument = CreateMinimalDocx("Hello from a compressed DOCX.");
+
+        try
+        {
+            using var factory = CreateFactory(new RecordingJobMessagePublisher());
+            using var client = factory.CreateClient();
+            using var form = new MultipartFormDataContent();
+            using var content = new ByteArrayContent(originalDocument);
+            content.Headers.ContentType = new MediaTypeHeaderValue(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+            form.Add(content, "File", "sample.docx");
+
+            using var uploadResponse = await client.PostAsync("/files", form);
+            Assert.Equal(HttpStatusCode.Created, uploadResponse.StatusCode);
+            var file = await uploadResponse.Content.ReadFromJsonAsync<FileResponse>();
+            Assert.NotNull(file);
+
+            using var createResponse = await client.PostAsJsonAsync(
+                "/jobs",
+                new CreateJobRequest
+                {
+                    FileId = file.Id,
+                    Operation = "compress-docx"
+                });
+            Assert.Equal(HttpStatusCode.Accepted, createResponse.StatusCode);
+            var createdJob = await createResponse.Content.ReadFromJsonAsync<JobResponse>();
+            Assert.NotNull(createdJob);
+
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider
+                .GetRequiredService<IProcessingJobHandler>()
+                .ProcessAsync(
+                    new ProcessJobMessage(createdJob.Id),
+                    CancellationToken.None);
+
+            using var downloadResponse = await client.GetAsync(
+                $"/files/{file.Id:D}/result");
+            Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+            Assert.Equal("application/gzip", downloadResponse.Content.Headers.ContentType?.MediaType);
+            await using var compressedStream = await downloadResponse.Content.ReadAsStreamAsync();
+            await using var gzip = new GZipStream(compressedStream, CompressionMode.Decompress);
+            using var restored = new MemoryStream();
+            await gzip.CopyToAsync(restored);
+            Assert.Equal(originalDocument, restored.ToArray());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(dataDirectoryVariable, previousDataDirectory);
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dataDirectory, recursive: true);
+        }
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(
         RecordingJobMessagePublisher publisher)
     {
@@ -265,6 +452,31 @@ public sealed class FilesApiTests
         var path = Path.Combine(Path.GetTempPath(), $"file-processing-api-{Guid.NewGuid():N}");
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static byte[] CreateMinimalDocx(string text)
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteEntry(
+                archive,
+                "[Content_Types].xml",
+                "<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>");
+            WriteEntry(
+                archive,
+                "word/document.xml",
+                $"<?xml version=\"1.0\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>{System.Security.SecurityElement.Escape(text)}</w:t></w:r></w:p></w:body></w:document>");
+        }
+
+        return stream.ToArray();
+    }
+
+    private static void WriteEntry(ZipArchive archive, string name, string content)
+    {
+        var entry = archive.CreateEntry(name);
+        using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+        writer.Write(content);
     }
 
     private sealed class RecordingJobMessagePublisher : IJobMessagePublisher

@@ -1,4 +1,5 @@
 ﻿@page "/"
+@implements IAsyncDisposable
 @using System.Net.Http.Headers
 @using System.Text.Json
 @using FileProcessing.Web.Models
@@ -20,7 +21,7 @@
             <p class="eyebrow">XỬ LÝ TỆP BẤT ĐỒNG BỘ</p>
             <h1>Tệp của bạn.<br /><span>Kết quả trong chốc lát.</span></h1>
             <p class="intro-copy">
-                Tải ảnh lên và tạo yêu cầu thumbnail. Worker sẽ xử lý ở chế độ nền,
+                Tải ảnh hoặc tài liệu Word lên để tạo yêu cầu xử lý. Worker sẽ xử lý ở chế độ nền,
                 bạn không cần chờ trên trang này.
             </p>
         </section>
@@ -29,28 +30,37 @@
             <div class="card-heading">
                 <div>
                     <p class="step-label">BẮT ĐẦU MỘT TÁC VỤ</p>
-                    <h2 id="upload-title">Tạo thumbnail</h2>
+                    <h2 id="upload-title">Tạo yêu cầu xử lý</h2>
                 </div>
-                <span class="operation-badge"><span aria-hidden="true">▧</span> IMAGE</span>
+                <span class="operation-badge"><span aria-hidden="true">▧</span> FILE JOB</span>
             </div>
 
+            <label class="operation-label" for="operation-select">Loại xử lý</label>
+            <select id="operation-select" class="operation-select" value="@SelectedOperation"
+                    @onchange="ChangeOperation">
+                <option value="thumbnail">Tạo thumbnail ảnh</option>
+                <option value="compress-docx">Nén Word (.docx) thành .gz</option>
+            </select>
+
             <label class="drop-zone @(SelectedFile is null ? string.Empty : "has-file")" for="file-input">
-                <InputFile id="file-input" OnChange="SelectFile" accept="image/*" />
+                <InputFile id="file-input" OnChange="SelectFile" accept="@AcceptedFileTypes" />
                 <span class="upload-icon" aria-hidden="true">↑</span>
                 @if (SelectedFile is null)
                 {
-                    <span class="drop-title">Chọn ảnh để tải lên</span>
+                    <span class="drop-title">Chọn tệp để tải lên</span>
                     <span class="drop-hint">Nhấn để duyệt tệp trên thiết bị của bạn</span>
                 }
                 else
                 {
                     <span class="drop-title">@SelectedFile.Name</span>
-                    <span class="drop-hint">@FormatSize(SelectedFile.Size) · Nhấn để chọn ảnh khác</span>
+                    <span class="drop-hint">@FormatSize(SelectedFile.Size) · Nhấn để chọn tệp khác</span>
                 }
-                <span class="file-limits">PNG, JPG, WEBP <span>·</span> Tối đa 50 MB</span>
+                <span class="file-limits">@AcceptedFileLabel <span>·</span> Tối đa 50 MB</span>
             </label>
 
-            <div class="options-row">
+            @if (SelectedOperation == "thumbnail")
+            {
+                <div class="options-row">
                 <div>
                     <span class="option-title">Kích thước tối đa</span>
                     <span class="option-description">Giữ nguyên tỷ lệ ảnh</span>
@@ -67,7 +77,8 @@
                     </label>
                     <span class="pixel-unit">px</span>
                 </div>
-            </div>
+                </div>
+            }
 
             @if (!string.IsNullOrWhiteSpace(ErrorMessage))
             {
@@ -77,22 +88,22 @@
                 </div>
             }
 
-            @if (Job is not null)
+            @if (ActiveJob is not null)
             {
                 <div class="notice notice-success" role="status">
                     <span class="notice-icon" aria-hidden="true">✓</span>
                     <span>
-                        <strong>Đã đưa vào hàng đợi</strong>
-                        <small>Job ID: <code>@Job.Id</code></small>
+                        <strong>@StatusLabel(ActiveJob.Status)</strong>
+                        <small>Job ID: <code>@ActiveJob.Id</code></small>
                     </span>
-                    <span class="pending-pill">ĐÃ GỬI</span>
+                    <span class="status-pill @StatusCss(ActiveJob.Status)">@ActiveJob.Status</span>
                 </div>
             }
             else if (UploadedFile is not null)
             {
                 <div class="notice notice-info" role="status">
                     <span class="notice-icon" aria-hidden="true">i</span>
-                    <span>Ảnh đã tải lên. Nhấn nút bên dưới để gửi yêu cầu xử lý.</span>
+                    <span>Tệp đã tải lên. Nhấn nút bên dưới để gửi yêu cầu xử lý.</span>
                 </div>
             }
 
@@ -112,6 +123,50 @@
             <p class="privacy-note"><span aria-hidden="true">⌑</span> Tệp được lưu riêng trên máy chủ của bạn.</p>
         </section>
 
+        <section class="jobs-card" aria-labelledby="jobs-title">
+            <div class="jobs-heading">
+                <div>
+                    <p class="step-label">LỊCH SỬ XỬ LÝ</p>
+                    <h2 id="jobs-title">Các yêu cầu gần đây</h2>
+                </div>
+                <button class="refresh-button" type="button" @onclick="RefreshJobsAsync" disabled="@IsLoadingJobs">
+                    @(IsLoadingJobs ? "Đang tải..." : "Làm mới")
+                </button>
+            </div>
+            @if (Jobs.Count == 0)
+            {
+                <p class="empty-jobs">Chưa có yêu cầu nào. Tải tệp lên để bắt đầu.</p>
+            }
+            else
+            {
+                <div class="job-list">
+                    @foreach (var item in Jobs)
+                    {
+                        <article class="job-row" @key="item.Id">
+                            <div class="job-main">
+                                <span class="status-dot @StatusCss(item.Status)"></span>
+                                <div class="job-copy">
+                                    <strong>@OperationLabel(item.Operation)</strong>
+                                    <small>@item.CreatedAt.ToLocalTime().ToString("dd/MM HH:mm") · @item.Id</small>
+                                    @if (item.Status == "Failed" && !string.IsNullOrWhiteSpace(item.ErrorMessage))
+                                    {
+                                        <small class="job-error">@item.ErrorMessage</small>
+                                    }
+                                </div>
+                            </div>
+                            <div class="job-actions">
+                                <span class="status-pill @StatusCss(item.Status)">@item.Status</span>
+                                @if (item.ResultUrl is not null)
+                                {
+                                    <a class="download-link" href="@BuildDownloadUrl(item)" download>Tải kết quả ↓</a>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
         <footer class="page-footer">
             <span>FILEFLOW <span class="footer-divider">/</span> BẢN THỬ NGHIỆM</span>
             <span>Xử lý bất đồng bộ · An toàn · Đơn giản</span>
@@ -121,27 +176,61 @@
 
 @code {
     private const long MaxFileSizeBytes = 50 * 1024 * 1024;
+    private const int JobPageSize = 20;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private CancellationTokenSource? _pollingCancellation;
 
     private IBrowserFile? SelectedFile { get; set; }
 
     private UploadedFileResponse? UploadedFile { get; set; }
 
-    private CreatedJobResponse? Job { get; set; }
+    private CreatedJobResponse? ActiveJob { get; set; }
+
+    private List<CreatedJobResponse> Jobs { get; set; } = [];
 
     private string? ErrorMessage { get; set; }
 
     private bool IsBusy { get; set; }
 
+    private bool IsLoadingJobs { get; set; }
+
+    private string SelectedOperation { get; set; } = "thumbnail";
+
+    private string AcceptedFileTypes => SelectedOperation == "thumbnail"
+        ? ".png,.jpg,.jpeg,.webp"
+        : ".docx";
+
+    private string AcceptedFileLabel => SelectedOperation == "thumbnail"
+        ? "PNG, JPG, WEBP"
+        : "Microsoft Word DOCX";
+
     private int Width { get; set; } = 320;
 
     private int Height { get; set; } = 320;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshJobsAsync();
+        if (Jobs.Any(job => IsActive(job.Status)))
+        {
+            StartPolling();
+        }
+    }
 
     private void SelectFile(InputFileChangeEventArgs args)
     {
         SelectedFile = args.File;
         UploadedFile = null;
-        Job = null;
+        ActiveJob = null;
+        ErrorMessage = null;
+    }
+
+    private void ChangeOperation(ChangeEventArgs args)
+    {
+        SelectedOperation = args.Value?.ToString() ?? "thumbnail";
+        SelectedFile = null;
+        UploadedFile = null;
+        ActiveJob = null;
         ErrorMessage = null;
     }
 
@@ -150,17 +239,31 @@
         ErrorMessage = null;
         if (SelectedFile is null)
         {
-            ErrorMessage = "Chọn một ảnh trước khi tiếp tục.";
+            ErrorMessage = "Chọn một tệp trước khi tiếp tục.";
             return;
         }
 
         if (SelectedFile.Size is <= 0 or > MaxFileSizeBytes)
         {
-            ErrorMessage = "Ảnh phải có dung lượng từ 1 byte đến 50 MB.";
+            ErrorMessage = "Tệp phải có dung lượng từ 1 byte đến 50 MB.";
             return;
         }
 
-        if (Width is < 1 or > 4096 || Height is < 1 or > 4096)
+        var extension = Path.GetExtension(SelectedFile.Name);
+        var validExtension = SelectedOperation == "thumbnail"
+            ? new[] { ".png", ".jpg", ".jpeg", ".webp" }
+                .Contains(extension, StringComparer.OrdinalIgnoreCase)
+            : extension.Equals(".docx", StringComparison.OrdinalIgnoreCase);
+        if (!validExtension)
+        {
+            ErrorMessage = SelectedOperation == "thumbnail"
+                ? "Hãy chọn tệp ảnh PNG, JPG hoặc WEBP."
+                : "Hãy chọn tệp Word có định dạng .docx.";
+            return;
+        }
+
+        if (SelectedOperation == "thumbnail" &&
+            (Width is < 1 or > 4096 || Height is < 1 or > 4096))
         {
             ErrorMessage = "Chiều rộng và chiều cao phải nằm trong khoảng 1–4096 px.";
             return;
@@ -196,21 +299,27 @@
                 "jobs",
                 new CreateJobPayload(
                     UploadedFile.Id,
-                    "thumbnail",
-                    new ThumbnailOptionsPayload(Width, Height)),
+                    SelectedOperation,
+                    SelectedOperation == "thumbnail"
+                        ? new ThumbnailOptionsPayload(Width, Height)
+                        : null),
                 JsonOptions);
 
             if (!jobResponse.IsSuccessStatusCode)
             {
-                ErrorMessage = $"Ảnh đã tải lên (ID: {UploadedFile.Id}), nhưng chưa tạo được job. {await ReadApiErrorAsync(jobResponse)}";
+                ErrorMessage = $"Tệp đã tải lên (ID: {UploadedFile.Id}), nhưng chưa tạo được job. {await ReadApiErrorAsync(jobResponse)}";
                 return;
             }
 
-            Job = await jobResponse.Content.ReadFromJsonAsync<CreatedJobResponse>();
-            if (Job is null)
+            ActiveJob = await jobResponse.Content.ReadFromJsonAsync<CreatedJobResponse>();
+            if (ActiveJob is null)
             {
                 ErrorMessage = "API đã nhận yêu cầu nhưng không trả về thông tin job.";
+                return;
             }
+
+            UpsertJob(ActiveJob);
+            StartPolling();
         }
         catch (HttpRequestException)
         {
@@ -218,7 +327,7 @@
         }
         catch (IOException)
         {
-            ErrorMessage = "Không đọc được ảnh đã chọn. Hãy chọn lại tệp rồi thử lần nữa.";
+            ErrorMessage = "Không đọc được tệp đã chọn. Hãy chọn lại tệp rồi thử lần nữa.";
         }
         finally
         {
@@ -251,10 +360,135 @@
         return $"API trả về lỗi {(int)response.StatusCode}.";
     }
 
+    private async Task RefreshJobsAsync()
+    {
+        IsLoadingJobs = true;
+        try
+        {
+            var page = await Api.GetFromJsonAsync<JobListPayload>(
+                $"jobs?limit={JobPageSize}&offset=0");
+            Jobs = page?.Items.ToList() ?? [];
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Không kết nối được API để tải danh sách yêu cầu.";
+        }
+        finally
+        {
+            IsLoadingJobs = false;
+        }
+    }
+
+    private void StartPolling()
+    {
+        _pollingCancellation?.Cancel();
+        _pollingCancellation?.Dispose();
+        _pollingCancellation = new CancellationTokenSource();
+        _ = PollJobsAsync(_pollingCancellation.Token);
+    }
+
+    private async Task PollJobsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                var activeJobs = Jobs.Where(job => IsActive(job.Status)).ToArray();
+                if (activeJobs.Length == 0)
+                {
+                    return;
+                }
+
+                foreach (var activeJob in activeJobs)
+                {
+                    var updated = await Api.GetFromJsonAsync<CreatedJobResponse>(
+                        $"jobs/{activeJob.Id:D}",
+                        cancellationToken);
+                    if (updated is not null)
+                    {
+                        UpsertJob(updated);
+                        if (ActiveJob?.Id == updated.Id)
+                        {
+                            ActiveJob = updated;
+                        }
+                    }
+                }
+
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Không kết nối được API để cập nhật trạng thái job.";
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void UpsertJob(CreatedJobResponse job)
+    {
+        Jobs.RemoveAll(existing => existing.Id == job.Id);
+        Jobs.Insert(0, job);
+        Jobs = Jobs.Take(JobPageSize).ToList();
+    }
+
+    private string BuildDownloadUrl(CreatedJobResponse job)
+    {
+        return job.ResultUrl is null
+            ? string.Empty
+            : new Uri(Api.BaseAddress!, job.ResultUrl).ToString();
+    }
+
+    private static bool IsActive(string status)
+    {
+        return status is "Pending" or "Processing";
+    }
+
+    private static string StatusLabel(string status)
+    {
+        return status switch
+        {
+            "Pending" => "Đang chờ xử lý",
+            "Processing" => "Đang xử lý",
+            "Completed" => "Đã xử lý xong",
+            "Failed" => "Xử lý thất bại",
+            _ => status
+        };
+    }
+
+    private static string StatusCss(string status)
+    {
+        return status.ToLowerInvariant();
+    }
+
+    private static string OperationLabel(string operation)
+    {
+        return operation switch
+        {
+            "thumbnail" => "Tạo thumbnail",
+            "compress-docx" => "Nén tệp DOCX",
+            _ => operation
+        };
+    }
+
     private static string FormatSize(long sizeBytes)
     {
         return sizeBytes >= 1024 * 1024
             ? $"{sizeBytes / (1024d * 1024d):0.##} MB"
             : $"{sizeBytes / 1024d:0.##} KB";
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        if (_pollingCancellation is not null)
+        {
+            _pollingCancellation.Cancel();
+            _pollingCancellation.Dispose();
+        }
+
+        return ValueTask.CompletedTask;
     }
 }
