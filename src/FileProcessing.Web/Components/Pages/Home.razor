@@ -39,8 +39,21 @@
             <select id="operation-select" class="operation-select" value="@SelectedOperation"
                     @onchange="ChangeOperation">
                 <option value="thumbnail">Tạo thumbnail ảnh</option>
+                <option value="docx-to-pdf">Chuyển Word (.docx) sang PDF</option>
                 <option value="compress-docx">Nén Word (.docx) thành .gz</option>
             </select>
+            @if (SelectedOperation == "docx-to-pdf")
+            {
+                <p class="option-description">
+                    Máy chạy Worker cần cài LibreOffice để chuyển đổi DOCX sang PDF.
+                </p>
+            }
+            else if (SelectedOperation == "compress-docx")
+            {
+                <p class="option-description">
+                    Kết quả là tệp .docx.gz; cần giải nén trước khi mở bằng Word.
+                </p>
+            }
 
             <label class="drop-zone @(SelectedFile is null ? string.Empty : "has-file")" for="file-input">
                 <InputFile id="file-input" OnChange="SelectFile" accept="@AcceptedFileTypes" />
@@ -469,6 +482,7 @@
         return operation switch
         {
             "thumbnail" => "Tạo thumbnail",
+            "docx-to-pdf" => "Chuyển DOCX sang PDF",
             "compress-docx" => "Nén tệp DOCX",
             _ => operation
         };

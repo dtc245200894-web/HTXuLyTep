@@ -20,6 +20,7 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
 - Theo dõi các trạng thái `Pending`, `Processing`, `Completed`, `Failed`.
 - Liệt kê/tra cứu job và tải kết quả khi xử lý thành công.
 - Tạo thumbnail JPEG cho ảnh PNG/JPEG/WebP.
+- Chuyển DOCX sang PDF.
 - Nén DOCX thành tệp GZip (`.docx.gz`).
 
 ## Lộ trình dự kiến (8 tuần)
@@ -43,8 +44,8 @@ khai. Có thể điều chỉnh nếu môn học có yêu cầu khác.
   `GET /jobs/{id}/result` hoặc `GET /files/{id}/result`.
 - `src/FileProcessing.Web`: giao diện Blazor để upload ảnh/DOCX, tạo job, theo
   dõi trạng thái và tải kết quả.
-- `src/FileProcessing.Worker`: consumer RabbitMQ, xử lý ảnh và DOCX, cập nhật
-  trạng thái job.
+- `src/FileProcessing.Worker`: consumer RabbitMQ, tạo thumbnail và xử lý tệp
+  DOCX, cập nhật trạng thái job.
 - `src/FileProcessing.Application`: use case và điều phối nghiệp vụ.
 - `src/FileProcessing.Domain`: mô hình và quy tắc nghiệp vụ.
 - `src/FileProcessing.Infrastructure`: cấu hình SQLite, RabbitMQ và thư mục file storage.
@@ -90,17 +91,42 @@ dotnet run --project src\FileProcessing.Web
 
 Mở giao diện tại `http://localhost:5082/`. API chạy tại `http://localhost:5286/`.
 
+Chức năng chuyển DOCX sang PDF cần LibreOffice được cài trên máy chạy Worker.
+Tải bộ cài Windows từ [trang chính thức LibreOffice](https://www.libreoffice.org/download/download-libreoffice/).
+Mặc định Worker tìm lệnh `soffice` trong `PATH`. Nếu không có trong `PATH`, hãy
+đặt biến môi trường `FileProcessing__LibreOfficePath` thành đường dẫn đầy đủ
+đến `soffice.exe` trong terminal Worker, ví dụ:
+
+```powershell
+$env:FileProcessing__LibreOfficePath = "C:\Program Files\LibreOffice\program\soffice.exe"
+```
+
+Sau đó khởi động Worker trong cùng terminal. Nếu LibreOffice chưa cài hoặc
+không tìm thấy, job chuyển đổi sẽ chuyển sang `Failed` với hướng dẫn cấu hình.
+
 Database tự áp dụng EF Core migrations khi API khởi động lần đầu. File SQLite
 local không được commit; migration tạo schema được lưu trong repository.
 
 Trong giao diện, chọn thao tác và tệp phù hợp rồi nhấn **Tải lên và xử lý**.
-Thumbnail yêu cầu PNG/JPEG/WebP; thao tác nén yêu cầu DOCX. Kết quả được lưu
-trong `data/files/results`. Nén DOCX hiện dùng GZip, vì vậy kết quả có đuôi
+Thumbnail yêu cầu PNG/JPEG/WebP; hai thao tác Word yêu cầu DOCX. Kết quả được
+lưu trong `data/files/results`. Nén DOCX hiện dùng GZip, vì vậy kết quả có đuôi
 `.docx.gz` và cần giải nén trước khi mở trong Word; do DOCX vốn đã là ZIP nên
 nén thêm có thể không giảm kích thước. API health check: `/health` và
 `/health/dependencies`.
 
 SkiaSharp dùng native assets Win32 cho môi trường Windows hiện tại.
+
+## Kịch bản demo
+
+1. Khởi động RabbitMQ, API, Worker và giao diện theo hướng dẫn ở trên.
+2. Trên giao diện, chọn **Tạo thumbnail ảnh**, tải một ảnh PNG/JPG/WebP lên và
+   gửi job. Chờ trạng thái `Completed`, rồi nhấn **Tải kết quả** để tải JPEG.
+3. Chọn **Nén Word (.docx) thành .gz**, tải DOCX lên, gửi job và tải `.docx.gz`.
+   Giải nén để lấy DOCX gốc.
+4. Nếu Worker đã cài LibreOffice, chọn **Chuyển Word (.docx) sang PDF**, gửi
+   DOCX và tải PDF khi job hoàn tất.
+5. Mở lịch sử job để trình bày trạng thái, thời gian, thông báo lỗi và các kết
+   quả của từng yêu cầu.
 
 ## Tiến độ hiện tại
 
@@ -112,3 +138,5 @@ dấu `Failed` và API trả `503 Service Unavailable`.
 Tuần 5 thêm consumer RabbitMQ để tạo thumbnail JPEG, cập nhật trạng thái job,
 cùng giao diện Blazor upload ảnh và tạo job. Tuần 6 thêm tra cứu/phân trang job,
 tải kết quả, cập nhật giao diện theo dõi trạng thái và hỗ trợ nén DOCX.
+Tuần 7 bổ sung chuyển DOCX sang PDF thông qua LibreOffice trên máy Worker,
+cùng hướng dẫn thao tác và kịch bản demo.

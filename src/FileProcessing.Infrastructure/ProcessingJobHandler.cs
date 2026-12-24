@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Diagnostics;
+using System.ComponentModel;
 using System.IO.Compression;
 using FileProcessing.Application;
 using FileProcessing.Domain;
@@ -11,9 +13,11 @@ namespace FileProcessing.Infrastructure;
 public sealed class ProcessingJobHandler(
     FileProcessingDbContext database,
     FileStoragePaths storagePaths,
+    LibreOfficeOptions libreOfficeOptions,
     ILogger<ProcessingJobHandler> logger) : IProcessingJobHandler
 {
     private const long MaxSourcePixels = 40_000_000;
+    private static readonly TimeSpan DocumentConversionTimeout = TimeSpan.FromMinutes(2);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task ProcessAsync(
@@ -48,6 +52,9 @@ public sealed class ProcessingJobHandler(
                 case "thumbnail":
                     await CreateThumbnailAsync(job, cancellationToken);
                     break;
+                case "docx-to-pdf":
+                    await ConvertDocxToPdfAsync(job, cancellationToken);
+                    break;
                 case "compress-docx":
                     await CompressDocxAsync(job, cancellationToken);
                     break;
@@ -62,7 +69,9 @@ public sealed class ProcessingJobHandler(
                 ArgumentException)
         {
             job.MarkAsFailed(
-                "The input file could not be processed for this operation.",
+                exception is LibreOfficeUnavailableException
+                    ? "LibreOffice is required for DOCX-to-PDF conversion. Install it or configure FileProcessing:LibreOfficePath."
+                    : "The input file could not be processed for this operation.",
                 DateTimeOffset.UtcNow);
             await database.SaveChangesAsync(cancellationToken);
             logger.LogWarning(exception, "Job {JobId} failed while processing its input.", job.Id);
@@ -180,6 +189,118 @@ public sealed class ProcessingJobHandler(
         logger.LogInformation("Job {JobId} compressed the uploaded DOCX.", job.Id);
     }
 
+    private async Task ConvertDocxToPdfAsync(
+        ProcessingJob job,
+        CancellationToken cancellationToken)
+    {
+        var sourcePath = await GetSourcePathAsync(job, cancellationToken);
+        ValidateDocx(sourcePath);
+        var workDirectory = Path.Combine(
+            Path.GetTempPath(),
+            $"file-processing-{job.Id:N}");
+        var profileDirectory = Path.Combine(workDirectory, "profile");
+        var outputDirectory = Path.Combine(workDirectory, "output");
+        Directory.CreateDirectory(profileDirectory);
+        Directory.CreateDirectory(outputDirectory);
+
+        try
+        {
+            var inputPath = Path.Combine(workDirectory, "document.docx");
+            File.Copy(sourcePath, inputPath, overwrite: true);
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = libreOfficeOptions.ExecutablePath,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                WorkingDirectory = workDirectory
+            };
+            startInfo.ArgumentList.Add("--headless");
+            startInfo.ArgumentList.Add($"-env:UserInstallation={new Uri(profileDirectory).AbsoluteUri}");
+            startInfo.ArgumentList.Add("--convert-to");
+            startInfo.ArgumentList.Add("pdf");
+            startInfo.ArgumentList.Add("--outdir");
+            startInfo.ArgumentList.Add(outputDirectory);
+            startInfo.ArgumentList.Add(inputPath);
+
+            using var process = new Process { StartInfo = startInfo };
+            try
+            {
+                if (!process.Start())
+                {
+                    throw new LibreOfficeUnavailableException(
+                        "LibreOffice could not be started. Check FileProcessing:LibreOfficePath.",
+                        new InvalidOperationException("The process did not start."));
+                }
+            }
+            catch (Win32Exception exception)
+            {
+                throw new LibreOfficeUnavailableException(
+                    "LibreOffice is required for DOCX-to-PDF conversion. Install it or configure FileProcessing:LibreOfficePath.",
+                    exception);
+            }
+
+            var standardOutput = process.StandardOutput.ReadToEndAsync();
+            var standardError = process.StandardError.ReadToEndAsync();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(DocumentConversionTimeout);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                await process.WaitForExitAsync(CancellationToken.None);
+                await Task.WhenAll(standardOutput, standardError);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+
+                throw new InvalidDataException("DOCX-to-PDF conversion timed out.");
+            }
+
+            var outputText = await standardOutput;
+            var errorText = await standardError;
+            if (process.ExitCode != 0)
+            {
+                logger.LogWarning(
+                    "LibreOffice failed to convert job {JobId}. Output: {Output}; error: {Error}",
+                    job.Id,
+                    outputText,
+                    errorText);
+                throw new InvalidDataException("LibreOffice could not convert this DOCX file.");
+            }
+
+            var convertedPath = Path.Combine(outputDirectory, "document.pdf");
+            if (!File.Exists(convertedPath) || new FileInfo(convertedPath).Length == 0)
+            {
+                throw new InvalidDataException("LibreOffice did not produce a PDF result.");
+            }
+
+            var resultFileName = $"{job.Id:N}.pdf";
+            var resultPath = Path.Combine(storagePaths.ResultsDirectory, resultFileName);
+            File.Move(convertedPath, resultPath, overwrite: true);
+            job.MarkAsCompleted(resultFileName, DateTimeOffset.UtcNow);
+            await database.SaveChangesAsync(cancellationToken);
+            logger.LogInformation("Job {JobId} converted DOCX to PDF.", job.Id);
+        }
+        finally
+        {
+            if (Directory.Exists(workDirectory))
+            {
+                Directory.Delete(workDirectory, recursive: true);
+            }
+        }
+    }
+
     private async Task<string> GetSourcePathAsync(
         ProcessingJob job,
         CancellationToken cancellationToken)
@@ -211,6 +332,10 @@ public sealed class ProcessingJobHandler(
             throw new InvalidDataException("The uploaded file is not a valid DOCX document.");
         }
     }
+
+    private sealed class LibreOfficeUnavailableException(
+        string message,
+        Exception innerException) : IOException(message, innerException);
 
     private sealed record ThumbnailOptions(int Width, int Height);
 }

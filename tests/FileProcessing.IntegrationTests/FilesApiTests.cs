@@ -436,6 +436,67 @@ public sealed class FilesApiTests
         }
     }
 
+    [Fact]
+    public async Task DocxToPdfJobFailsClearlyWhenLibreOfficeIsUnavailable()
+    {
+        var dataDirectory = CreateTemporaryDirectory();
+        const string dataDirectoryVariable = "FileProcessing__DataDirectory";
+        const string libreOfficePathVariable = "FileProcessing__LibreOfficePath";
+        var previousDataDirectory = Environment.GetEnvironmentVariable(dataDirectoryVariable);
+        var previousLibreOfficePath = Environment.GetEnvironmentVariable(libreOfficePathVariable);
+        Environment.SetEnvironmentVariable(dataDirectoryVariable, dataDirectory);
+        Environment.SetEnvironmentVariable(
+            libreOfficePathVariable,
+            Path.Combine(dataDirectory, "missing-soffice.exe"));
+        var originalDocument = CreateMinimalDocx("Conversion test.");
+
+        try
+        {
+            using var factory = CreateFactory(new RecordingJobMessagePublisher());
+            using var client = factory.CreateClient();
+            using var form = new MultipartFormDataContent();
+            using var content = new ByteArrayContent(originalDocument);
+            content.Headers.ContentType = new MediaTypeHeaderValue(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+            form.Add(content, "File", "sample.docx");
+
+            using var uploadResponse = await client.PostAsync("/files", form);
+            Assert.Equal(HttpStatusCode.Created, uploadResponse.StatusCode);
+            var file = await uploadResponse.Content.ReadFromJsonAsync<FileResponse>();
+            Assert.NotNull(file);
+
+            using var createResponse = await client.PostAsJsonAsync(
+                "/jobs",
+                new CreateJobRequest
+                {
+                    FileId = file.Id,
+                    Operation = "docx-to-pdf"
+                });
+            Assert.Equal(HttpStatusCode.Accepted, createResponse.StatusCode);
+            var createdJob = await createResponse.Content.ReadFromJsonAsync<JobResponse>();
+            Assert.NotNull(createdJob);
+
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider
+                .GetRequiredService<IProcessingJobHandler>()
+                .ProcessAsync(
+                    new ProcessJobMessage(createdJob.Id),
+                    CancellationToken.None);
+
+            var database = scope.ServiceProvider.GetRequiredService<FileProcessingDbContext>();
+            var failedJob = await database.Jobs.SingleAsync(job => job.Id == createdJob.Id);
+            Assert.Equal(JobStatus.Failed, failedJob.Status);
+            Assert.Contains("LibreOffice is required", failedJob.ErrorMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(dataDirectoryVariable, previousDataDirectory);
+            Environment.SetEnvironmentVariable(libreOfficePathVariable, previousLibreOfficePath);
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dataDirectory, recursive: true);
+        }
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(
         RecordingJobMessagePublisher publisher)
     {

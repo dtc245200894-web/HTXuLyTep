@@ -86,12 +86,12 @@ public sealed class JobsController(IJobService jobService, IFileService fileServ
         }
 
         var operation = request.Operation.Trim().ToLowerInvariant();
-        if (operation is not ("thumbnail" or "compress-docx"))
+        if (operation is not ("thumbnail" or "docx-to-pdf" or "compress-docx"))
         {
             return Problem(
                 statusCode: StatusCodes.Status400BadRequest,
                 title: "The requested operation is not supported.",
-                detail: "Supported operations are 'thumbnail' and 'compress-docx'.");
+                detail: "Supported operations are 'thumbnail', 'docx-to-pdf', and 'compress-docx'.");
         }
 
         var storedFile = await fileService.GetByIdAsync(request.FileId, cancellationToken);
@@ -107,7 +107,7 @@ public sealed class JobsController(IJobService jobService, IFileService fileServ
                            extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
                            extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
                            extension.Equals(".webp", StringComparison.OrdinalIgnoreCase),
-            "compress-docx" =>
+            "docx-to-pdf" or "compress-docx" =>
                 extension.Equals(".docx", StringComparison.OrdinalIgnoreCase),
             _ => false
         };
