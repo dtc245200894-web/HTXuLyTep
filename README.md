@@ -139,4 +139,6 @@ Tuần 5 thêm consumer RabbitMQ để tạo thumbnail JPEG, cập nhật trạn
 cùng giao diện Blazor upload ảnh và tạo job. Tuần 6 thêm tra cứu/phân trang job,
 tải kết quả, cập nhật giao diện theo dõi trạng thái và hỗ trợ nén DOCX.
 Tuần 7 bổ sung chuyển DOCX sang PDF thông qua LibreOffice trên máy Worker,
-cùng hướng dẫn thao tác và kịch bản demo.
+cùng hướng dẫn thao tác và kịch bản demo. Tuần 8 hoàn thiện giao diện đáp ứng
+màn hình điện thoại/máy tính, làm rõ quy trình, trạng thái job và thông báo theo
+từng thao tác; kiểm tra luồng DOCX sang PDF qua API, RabbitMQ, Worker và tải kết quả.

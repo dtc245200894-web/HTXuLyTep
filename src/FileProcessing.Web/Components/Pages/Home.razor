@@ -13,7 +13,7 @@
             <span class="brand-mark">F</span>
             <span>fileflow<span class="brand-dot">.</span></span>
         </a>
-        <span class="service-indicator"><span class="indicator-dot"></span> Hệ thống xử lý tệp</span>
+        <span class="service-indicator"><span class="indicator-dot"></span> Xử lý nền qua RabbitMQ</span>
     </header>
 
     <main class="workspace">
@@ -24,6 +24,20 @@
                 Tải ảnh hoặc tài liệu Word lên để tạo yêu cầu xử lý. Worker sẽ xử lý ở chế độ nền,
                 bạn không cần chờ trên trang này.
             </p>
+            <div class="workflow-highlights" aria-label="Quy trình xử lý">
+                <div class="workflow-step">
+                    <span class="workflow-number">01</span>
+                    <span><strong>Tải tệp</strong><small>Ảnh hoặc tài liệu DOCX</small></span>
+                </div>
+                <div class="workflow-step">
+                    <span class="workflow-number">02</span>
+                    <span><strong>Xử lý nền</strong><small>Theo dõi tiến độ từng job</small></span>
+                </div>
+                <div class="workflow-step">
+                    <span class="workflow-number">03</span>
+                    <span><strong>Tải kết quả</strong><small>Tệp gốc luôn được giữ riêng</small></span>
+                </div>
+            </div>
         </section>
 
         <section class="upload-card" aria-labelledby="upload-title">
@@ -32,7 +46,7 @@
                     <p class="step-label">BẮT ĐẦU MỘT TÁC VỤ</p>
                     <h2 id="upload-title">Tạo yêu cầu xử lý</h2>
                 </div>
-                <span class="operation-badge"><span aria-hidden="true">▧</span> FILE JOB</span>
+                <span class="operation-badge"><span aria-hidden="true">●</span> XỬ LÝ BẤT ĐỒNG BỘ</span>
             </div>
 
             <label class="operation-label" for="operation-select">Loại xử lý</label>
@@ -103,8 +117,8 @@
 
             @if (ActiveJob is not null)
             {
-                <div class="notice notice-success" role="status">
-                    <span class="notice-icon" aria-hidden="true">✓</span>
+                <div class="notice @ActiveJobNoticeCss" role="status">
+                    <span class="notice-icon" aria-hidden="true">@ActiveJobIcon</span>
                     <span>
                         <strong>@StatusLabel(ActiveJob.Status)</strong>
                         <small>Job ID: <code>@ActiveJob.Id</code></small>
@@ -160,7 +174,8 @@
                                 <span class="status-dot @StatusCss(item.Status)"></span>
                                 <div class="job-copy">
                                     <strong>@OperationLabel(item.Operation)</strong>
-                                    <small>@item.CreatedAt.ToLocalTime().ToString("dd/MM HH:mm") · @item.Id</small>
+                                    <small>@item.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy · HH:mm")</small>
+                                    <small class="job-id">Mã job: @item.Id</small>
                                     @if (item.Status == "Failed" && !string.IsNullOrWhiteSpace(item.ErrorMessage))
                                     {
                                         <small class="job-error">@item.ErrorMessage</small>
@@ -168,10 +183,11 @@
                                 </div>
                             </div>
                             <div class="job-actions">
-                                <span class="status-pill @StatusCss(item.Status)">@item.Status</span>
+                                <span class="status-pill @StatusCss(item.Status)">@StatusLabel(item.Status)</span>
                                 @if (item.ResultUrl is not null)
                                 {
-                                    <a class="download-link" href="@BuildDownloadUrl(item)" download>Tải kết quả ↓</a>
+                                    <a class="download-link" href="@BuildDownloadUrl(item)" download
+                                       aria-label="Tải kết quả của job @item.Id">Tải kết quả <span aria-hidden="true">↓</span></a>
                                 }
                             </div>
                         </article>
@@ -216,6 +232,22 @@
     private string AcceptedFileLabel => SelectedOperation == "thumbnail"
         ? "PNG, JPG, WEBP"
         : "Microsoft Word DOCX";
+
+    private string ActiveJobNoticeCss => ActiveJob?.Status switch
+    {
+        "Completed" => "notice-success",
+        "Failed" => "notice-error",
+        "Processing" => "notice-processing",
+        _ => "notice-info"
+    };
+
+    private string ActiveJobIcon => ActiveJob?.Status switch
+    {
+        "Completed" => "✓",
+        "Failed" => "!",
+        "Processing" => "…",
+        _ => "i"
+    };
 
     private int Width { get; set; } = 320;
 
